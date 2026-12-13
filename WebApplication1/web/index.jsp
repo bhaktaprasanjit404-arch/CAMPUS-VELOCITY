@@ -348,7 +348,7 @@
 
                 <video controls poster="images/video-poster.jpg">
 
-                    <source src="videos/learning.mp4"
+                    <source src="vedios/learning.mp4"
                             type="video/mp4">
 
                     Your browser does not support the video tag.

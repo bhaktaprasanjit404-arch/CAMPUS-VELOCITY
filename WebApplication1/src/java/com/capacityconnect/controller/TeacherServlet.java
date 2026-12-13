@@ -123,6 +123,17 @@ public class TeacherServlet extends HttpServlet {
                 request.getRequestDispatcher("/teacher/profile.jsp").forward(request, response);
                 break;
 
+            case "studio":
+                request.setAttribute("teacher", teacher);
+                request.setAttribute("courses", teacherDAO.getCourses(teacher.getId()));
+                request.getRequestDispatcher("/teacher/video-studio.jsp").forward(request, response);
+                break;
+
+            case "reviews":
+                request.setAttribute("teacher", teacher);
+                request.getRequestDispatcher("/teacher/video-reviews.jsp").forward(request, response);
+                break;
+
             default:
                 response.sendRedirect(request.getContextPath() + "/TeacherServlet?action=dashboard");
                 break;

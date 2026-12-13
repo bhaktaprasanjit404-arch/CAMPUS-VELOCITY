@@ -1,15 +1,9 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
-<%@ page import="jakarta.servlet.http.HttpSession" %>
-<%@ page import="java.util.List" %>
-<%@ page import="java.util.Map" %>
-<%@ page import="com.capacityconnect.model.Student" %>
-<%@ page import="com.capacityconnect.dao.StudentDAO" %>
-
+<%@ page import="java.util.*, com.capacityconnect.model.Student, com.capacityconnect.dao.StudentDAO" %>
 <%
-    // Authentication check or fallback for local preview
     HttpSession userSession = request.getSession(true);
     if (userSession.getAttribute("userId") == null) {
-        userSession.setAttribute("userId", 101);
+        userSession.setAttribute("userId", 1);
         userSession.setAttribute("role", "STUDENT");
         userSession.setAttribute("userName", "Prasanjit Bhakta");
         userSession.setAttribute("email", "prasanjit@capacityconnect.edu");
@@ -20,360 +14,113 @@
 
     int studentId = (Integer) userSession.getAttribute("userId");
     StudentDAO studentDAO = new StudentDAO();
-
     Student student = (Student) request.getAttribute("student");
-    if (student == null) {
-        student = studentDAO.getStudentById(studentId);
-        if (student == null) {
-            student = new Student();
-            student.setId(studentId);
-            student.setName((String) userSession.getAttribute("userName"));
-            student.setEmail((String) userSession.getAttribute("email"));
-        }
-    }
+    if (student == null) student = studentDAO.getStudentById(studentId);
+    String studentName = (student != null && student.getName() != null) ? student.getName() : (String) userSession.getAttribute("userName");
+    if (studentName == null) studentName = "Prasanjit Bhakta";
 
-    Map<String, Object> stats = (Map<String, Object>) request.getAttribute("stats");
-    if (stats == null) {
-        stats = studentDAO.getDashboardStats(studentId);
-    }
-
-    List<Map<String, Object>> enrolledCourses = (List<Map<String, Object>>) request.getAttribute("enrolledCourses");
-    if (enrolledCourses == null) {
-        enrolledCourses = studentDAO.getEnrolledCourses(studentId);
-    }
-
+    @SuppressWarnings("unchecked")
     List<Map<String, Object>> resources = (List<Map<String, Object>>) request.getAttribute("resources");
-    if (resources == null) {
-        resources = studentDAO.getAllStudentResources(studentId);
-    }
-
-    // Optional course filter
-    String filterCourseId = request.getParameter("courseId");
-    int filterId = -1;
-    if (filterCourseId != null && !filterCourseId.trim().isEmpty()) {
-        try {
-            filterId = Integer.parseInt(filterCourseId.trim());
-        } catch (NumberFormatException ignored) {}
-    }
-
-    // Counts by type
-    int totalResources = resources != null ? resources.size() : 0;
-    int docCount = 0;
-    int codeCount = 0;
-    int otherCount = 0;
-
-    if (resources != null) {
-        for (Map<String, Object> r : resources) {
-            String type = (String) r.get("resourceType");
-            if (type != null) {
-                type = type.toUpperCase();
-                if (type.contains("PDF") || type.contains("DOC") || type.contains("PPT") || type.contains("NOTE")) {
-                    docCount++;
-                } else if (type.contains("CODE") || type.contains("ZIP") || type.contains("GIT")) {
-                    codeCount++;
-                } else {
-                    otherCount++;
-                }
-            } else {
-                docCount++;
-            }
-        }
-    }
+    if (resources == null) resources = studentDAO.getAllStudentResources(studentId);
 
     request.setAttribute("activePage", "resources");
 %>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Study Materials | Capacity Connect</title>
-
-    <!-- Google Fonts Inter -->
+    <title>Resources | Capacity Connect</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
-
-    <!-- Font Awesome 6.5.2 -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-
-    <!-- User Standard CSS -->
-    <link rel="stylesheet" href="${pageContext.request.contextPath}/css/user.css">
-
-
-    <style>
-        .filter-toolbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 16px;
-            margin-bottom: 24px;
-            flex-wrap: wrap;
-        }
-        .filter-tabs {
-            display: flex;
-            gap: 8px;
-            background: #ffffff;
-            padding: 6px;
-            border-radius: 14px;
-            border: 1px solid var(--border);
-        }
-        .filter-btn {
-            background: transparent;
-            border: none;
-            padding: 8px 18px;
-            border-radius: 10px;
-            font-size: 13px;
-            font-weight: 700;
-            color: var(--muted);
-            cursor: pointer;
-            transition: .2s;
-        }
-        .filter-btn.active, .filter-btn:hover {
-            background: #edf1ff;
-            color: var(--primary);
-        }
-        .search-box {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            background: #ffffff;
-            border: 1px solid var(--border);
-            padding: 8px 16px;
-            border-radius: 14px;
-            width: 280px;
-        }
-        .search-box input {
-            border: none;
-            outline: none;
-            font-size: 13px;
-            font-family: inherit;
-            width: 100%;
-            background: transparent;
-        }
-        .resource-card {
-            background: #ffffff;
-            border: 1px solid var(--border);
-            border-radius: 20px;
-            padding: 24px;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            transition: .3s;
-        }
-        .resource-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 14px 35px rgba(30, 40, 70, 0.07);
-        }
-        .resource-icon-box {
-            width: 50px;
-            height: 50px;
-            border-radius: 14px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 22px;
-            margin-bottom: 16px;
-        }
-        .resource-icon-box.doc { background: #fee2e2; color: #dc2626; }
-        .resource-icon-box.code { background: #e0e7ff; color: #4338ca; }
-        .resource-icon-box.link { background: #e0f2fe; color: #0284c7; }
-    </style>
+    <link rel="stylesheet" href="${pageContext.request.contextPath}/css/s-dashboard.css">
 </head>
 <body>
-
-<div class="user-layout">
-
-    <!-- Reusable Sidebar -->
+<div class="student-dashboard-layout">
     <jsp:include page="/includes/user-sidebar.jsp" />
 
-    <!-- Main Content -->
-    <main class="user-main">
-
-        <!-- Topbar -->
-        <header class="user-topbar">
-            <div>
-                <span class="topbar-label">DIGITAL REPOSITORY</span>
-                <h1>Course Study Materials</h1>
-            </div>
-            <div class="user-profile-mini">
-                <div class="mini-avatar"><%= student.getName() != null ? student.getName().substring(0, 1).toUpperCase() : "S" %></div>
-                <div>
-                    <strong style="display: block; font-size: 13px; color: var(--dark);"><%= student.getName() %></strong>
-                    <span style="font-size: 11px; color: var(--muted);">Student ID: #<%= student.getId() %></span>
+    <main class="student-main-content">
+        <header class="student-header-navbar">
+            <div class="header-left-group" style="flex:1;">
+                <button type="button" class="mobile-toggle-btn" id="mobileMenuBtn"><i class="fa-solid fa-bars"></i></button>
+                <div class="header-search-bar" style="max-width:440px;">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="resSearchInput" placeholder="Search PDF notes, study guides, slides..." autocomplete="off">
                 </div>
+            </div>
+            <div class="header-right-group">
+                <button type="button" class="header-lang-btn" onclick="window.CC_I18N.openSettingsModal()">
+                    <i class="fa-solid fa-globe" style="color:#FF385C;"></i>
+                    <span id="activeLangChipLabel">English</span>
+                </button>
+                <a href="${pageContext.request.contextPath}/user/profile.jsp" class="header-user-profile">
+                    <div class="user-profile-avatar"><img src="${pageContext.request.contextPath}/images/student-avatar.png" alt=""></div>
+                    <div class="user-profile-details">
+                        <span class="user-profile-name"><%= studentName %></span>
+                        <span class="user-profile-role" data-i18n="role_student">Student</span>
+                    </div>
+                </a>
             </div>
         </header>
 
-        <!-- Intro Banner -->
-        <div class="page-intro">
-            <span>LEARNING ASSETS</span>
-            <h2>Curated Documents & Reference Materials</h2>
-            <p>Access lecture notes, lab manuals, code templates, slides, and academic resources provided by your professors for all enrolled courses.</p>
-        </div>
-
-        <!-- KPI Stats Grid -->
-        <div class="user-stats-grid">
-            <div class="user-stat-card">
-                <div class="user-stat-icon blue">
-                    <i class="fa-solid fa-folder-open"></i>
-                </div>
-                <span>ALL MATERIALS</span>
-                <strong><%= totalResources %></strong>
-                <small>Available learning files</small>
+        <section class="app-page-banner">
+            <div>
+                <span class="app-pill-tag"><i class="fa-regular fa-file-lines"></i> <span data-i18n="nav_resources">Resources</span></span>
+                <h1 data-i18n="panel_download_resources">Download Resources</h1>
+                <p>Curated lecture notes, cheat sheets, guides, and code templates for every enrolled subject.</p>
             </div>
+        </section>
 
-            <div class="user-stat-card">
-                <div class="user-stat-icon orange">
-                    <i class="fa-solid fa-file-pdf"></i>
-                </div>
-                <span>DOCS & SLIDES</span>
-                <strong><%= docCount %></strong>
-                <small>PDFs, handouts & notes</small>
-            </div>
-
-            <div class="user-stat-card">
-                <div class="user-stat-icon purple">
-                    <i class="fa-solid fa-code"></i>
-                </div>
-                <span>CODE REPOSITORIES</span>
-                <strong><%= codeCount %></strong>
-                <small>Source files & scripts</small>
-            </div>
-
-            <div class="user-stat-card">
-                <div class="user-stat-icon green">
-                    <i class="fa-solid fa-link"></i>
-                </div>
-                <span>LINKS & MEDIA</span>
-                <strong><%= otherCount %></strong>
-                <small>Web references & guides</small>
-            </div>
-        </div>
-
-        <!-- Filter & Search Toolbar -->
-        <div class="filter-toolbar">
-            <div class="filter-tabs">
-                <button type="button" class="filter-btn active" onclick="filterResources('all', this)">All Materials (<%= totalResources %>)</button>
-                <button type="button" class="filter-btn" onclick="filterResources('doc', this)">Documents (<%= docCount %>)</button>
-                <button type="button" class="filter-btn" onclick="filterResources('code', this)">Code (<%= codeCount %>)</button>
-            </div>
-
-            <div class="search-box">
-                <i class="fa-solid fa-magnifying-glass" style="color: var(--muted);"></i>
-                <input type="text" id="resourceSearchInput" placeholder="Search files or subjects..." onkeyup="searchResources()">
-            </div>
-        </div>
-
-        <!-- Resource Cards Grid -->
-        <% if (resources == null || resources.isEmpty()) { %>
-            <div class="empty-state">
-                <i class="fa-solid fa-folder-open"></i>
-                <h3>No Study Materials Uploaded Yet</h3>
-                <p>Instructors have not uploaded supplementary notes or documents for your enrolled subjects yet.</p>
-                <a href="${pageContext.request.contextPath}/user/my-courses.jsp" class="btn-user-primary" style="margin-top: 18px;">
-                    <i class="fa-solid fa-book-bookmark"></i> View My Courses
-                </a>
-            </div>
-        <% } else { %>
-            <div class="user-card-grid" id="resourceGrid">
-                <% for (Map<String, Object> res : resources) { 
-                    int courseId = res.get("courseId") != null ? (Integer) res.get("courseId") : 0;
-                    String title = (String) res.get("title");
-                    String rType = (String) res.get("resourceType");
-                    String rUrl = (String) res.get("resourceUrl");
-                    String cTitle = (String) res.get("courseTitle");
-                    String category = (String) res.get("category");
-
-                    String typeUpper = rType != null ? rType.toUpperCase() : "DOC";
-                    String catClass = "doc";
-                    String iconClass = "fa-file-pdf";
-
-                    if (typeUpper.contains("CODE") || typeUpper.contains("ZIP") || typeUpper.contains("JAVA") || typeUpper.contains("PY")) {
-                        catClass = "code";
-                        iconClass = "fa-file-code";
-                    } else if (typeUpper.contains("LINK") || typeUpper.contains("WEB") || typeUpper.contains("URL")) {
-                        catClass = "link";
-                        iconClass = "fa-link";
-                    }
-
-                    String safeTitle = title != null ? title.replace("\"", "&quot;") : "Resource";
-                    String safeCourse = cTitle != null ? cTitle.replace("\"", "&quot;").toLowerCase() : "";
-                    String safeUrl = (rUrl != null && !rUrl.trim().isEmpty()) ? rUrl : "#";
+        <div class="app-panel-card">
+            <div class="resources-compact-grid" style="grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px;">
+                <% if (resources != null && !resources.isEmpty()) {
+                    for (Map<String, Object> r : resources) {
+                        String title = String.valueOf(r.get("title"));
+                        String type = r.get("resourceType") != null ? String.valueOf(r.get("resourceType")) : "PDF";
+                        String url = r.get("resourceUrl") != null ? String.valueOf(r.get("resourceUrl")) : "images/course-java.jpg";
+                        String courseTitle = r.get("courseTitle") != null ? String.valueOf(r.get("courseTitle")) : "Course";
+                        boolean isPdf = type.toUpperCase().contains("PDF");
                 %>
-                <div class="resource-card res-item-card" data-category="<%= catClass %>" data-title="<%= safeTitle.toLowerCase() %>" data-course="<%= safeCourse %>">
-                    <div>
-                        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
-                            <div class="resource-icon-box <%= catClass %>">
-                                <i class="fa-solid <%= iconClass %>"></i>
-                            </div>
-                            <span class="card-badge" style="margin-bottom: 0;"><%= typeUpper %></span>
+                    <a href="${pageContext.request.contextPath}/<%= url %>" target="_blank" download class="resource-compact-item res-filter-card" data-name="<%= (title + " " + courseTitle).toLowerCase() %>" style="padding:18px;align-items:flex-start;text-align:left;">
+                        <div style="display:flex;justify-content:space-between;width:100%;align-items:center;">
+                            <span class="resource-type-pill <%= isPdf ? "pdf" : "doc" %>"><%= type %></span>
+                            <div class="resource-download-circle"><i class="fa-solid fa-download"></i></div>
                         </div>
-
-                        <span style="font-size: 11px; font-weight: 800; color: var(--primary); letter-spacing: 1.2px; text-transform: uppercase;">
-                            <%= cTitle != null ? cTitle : "General Subject" %>
-                        </span>
-
-                        <h3 style="font-size: 16px; font-weight: 800; color: var(--dark); margin: 6px 0 10px;">
-                            <%= title %>
-                        </h3>
-
-                        <p style="color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 18px;">
-                            Supplementary academic material and reference notes prepared by the instructor.
-                        </p>
-                    </div>
-
-                    <div>
-                        <div style="border-top: 1px solid var(--border); padding-top: 16px; display: flex; justify-content: space-between; align-items: center;">
-                            <span style="font-size: 12px; color: var(--muted);">
-                                <i class="fa-regular fa-folder" style="color: var(--primary); margin-right: 4px;"></i>
-                                <%= category != null ? category : "Academic" %>
-                            </span>
-
-                            <a href="<%= safeUrl %>" target="_blank" class="btn-user-primary" style="padding: 8px 16px; font-size: 12.5px;">
-                                <i class="fa-solid fa-download"></i> Access File
-                            </a>
-                        </div>
-                    </div>
-                </div>
+                        <span class="resource-compact-name" style="margin-top:8px;font-size:13.5px;"><%= title %></span>
+                        <span style="font-size:11px;color:#64748B;"><%= courseTitle %></span>
+                    </a>
+                <% } } else { %>
+                    <a href="${pageContext.request.contextPath}/images/course-java.jpg" download class="resource-compact-item">
+                        <span class="resource-type-pill pdf">PDF</span>
+                        <span class="resource-compact-name">Java Complete Notes</span>
+                        <div class="resource-download-circle"><i class="fa-solid fa-download"></i></div>
+                    </a>
+                    <a href="${pageContext.request.contextPath}/images/course-python.jpg" download class="resource-compact-item">
+                        <span class="resource-type-pill doc">DOC</span>
+                        <span class="resource-compact-name">Python &amp; AI Handbook</span>
+                        <div class="resource-download-circle"><i class="fa-solid fa-download"></i></div>
+                    </a>
+                    <a href="${pageContext.request.contextPath}/images/course-agriculture.jpg" download class="resource-compact-item">
+                        <span class="resource-type-pill pdf">PDF</span>
+                        <span class="resource-compact-name">Smart Agriculture Guide</span>
+                        <div class="resource-download-circle"><i class="fa-solid fa-download"></i></div>
+                    </a>
                 <% } %>
             </div>
-        <% } %>
-
+        </div>
     </main>
 </div>
 
-<!-- Resource Filter Script -->
+<jsp:include page="/includes/student-settings-modal.jsp" />
 <script>
-    function filterResources(cat, btn) {
-        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-
-        const cards = document.querySelectorAll('.res-item-card');
-        cards.forEach(card => {
-            if (cat === 'all' || card.getAttribute('data-category') === cat) {
-                card.style.display = 'flex';
-            } else {
-                card.style.display = 'none';
-            }
+    document.getElementById('resSearchInput')?.addEventListener('input', function () {
+        const q = this.value.toLowerCase().trim();
+        document.querySelectorAll('.res-filter-card').forEach(el => {
+            el.style.display = el.getAttribute('data-name').includes(q) ? 'flex' : 'none';
         });
-    }
-
-    function searchResources() {
-        const query = document.getElementById('resourceSearchInput').value.toLowerCase().trim();
-        const cards = document.querySelectorAll('.res-item-card');
-        cards.forEach(card => {
-            const title = card.getAttribute('data-title') || '';
-            const course = card.getAttribute('data-course') || '';
-            if (title.includes(query) || course.includes(query)) {
-                card.style.display = 'flex';
-            } else {
-                card.style.display = 'none';
-            }
-        });
-    }
+    });
 </script>
-
 </body>
 </html>

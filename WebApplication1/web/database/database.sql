@@ -263,3 +263,85 @@ INSERT INTO attendance (student_id, course_id, teacher_id, attendance_date, stat
 -- Certificates
 INSERT INTO certificates (student_id, course_id, certificate_number, issue_date) VALUES
 (1, 1, 'CC-CERT-00101', '2026-09-12');
+
+
+-- =========================================================
+-- 13. LEARNING VIDEOS LIBRARY (100+ TOPIC & TEACHER VIDEOS)
+-- =========================================================
+CREATE TABLE IF NOT EXISTS learning_videos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    course_id INT NULL,
+    teacher_id INT NULL,
+    title VARCHAR(255) NOT NULL,
+    topic VARCHAR(100) NOT NULL,
+    language VARCHAR(30) NOT NULL DEFAULT 'English',
+    description TEXT,
+    instructor_name VARCHAR(120) DEFAULT 'Capacity Connect Faculty',
+    duration_label VARCHAR(20) DEFAULT '12:45',
+    duration_seconds INT DEFAULT 765,
+    thumbnail_url VARCHAR(500),
+    video_url VARCHAR(500) NOT NULL,
+    source_type VARCHAR(30) DEFAULT 'CURATED',
+    views_count INT DEFAULT 0,
+    likes_count INT DEFAULT 0,
+    avg_rating DECIMAL(3,2) DEFAULT 4.80,
+    review_count INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================================================
+-- 14. VIDEO COMMENTS & STAR REVIEWS
+-- =========================================================
+CREATE TABLE IF NOT EXISTS video_comments (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    video_id INT NOT NULL,
+    user_id INT NOT NULL,
+    user_name VARCHAR(120) NOT NULL,
+    user_role VARCHAR(20) NOT NULL DEFAULT 'STUDENT',
+    rating INT NOT NULL DEFAULT 5,
+    comment_text TEXT NOT NULL,
+    teacher_reply TEXT NULL,
+    replied_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_comment_video
+        FOREIGN KEY (video_id) REFERENCES learning_videos(id)
+        ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- =========================================================
+-- 15. VIDEO LIKES
+-- =========================================================
+CREATE TABLE IF NOT EXISTS video_likes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    video_id INT NOT NULL,
+    user_id INT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_like_video
+        FOREIGN KEY (video_id) REFERENCES learning_videos(id)
+        ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT unique_video_like UNIQUE (video_id, user_id)
+);
+
+-- =========================================================
+-- 16. USER LANGUAGE & VIDEO PREFERENCES
+-- =========================================================
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id INT PRIMARY KEY,
+    ui_language VARCHAR(20) DEFAULT 'en',
+    video_language VARCHAR(30) DEFAULT 'All',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+-- =========================================================
+-- 17. STUDENT DOUBTS
+-- =========================================================
+CREATE TABLE IF NOT EXISTS student_doubts (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    student_id INT NOT NULL,
+    student_name VARCHAR(120),
+    course_name VARCHAR(150) DEFAULT 'General Course',
+    doubt_text TEXT NOT NULL,
+    status VARCHAR(30) DEFAULT 'OPEN',
+    reply_text TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

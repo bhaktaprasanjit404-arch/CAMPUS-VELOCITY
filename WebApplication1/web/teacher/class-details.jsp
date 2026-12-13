@@ -35,76 +35,8 @@
 
 <div class="teacher-layout">
 
-<aside class="teacher-sidebar">
-
-    <div class="teacher-brand">
-
-        <div class="teacher-brand-icon">
-            <i class="fa-solid fa-layer-group"></i>
-        </div>
-
-        <div>
-            <strong>CAPACITY</strong>
-            <span>CONNECT</span>
-        </div>
-
-    </div>
-
-    <nav class="teacher-nav">
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=dashboard"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-grid-2"></i> Dashboard
-        </a>
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=courses"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-book-open"></i> My Courses
-        </a>
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=students"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-users"></i> Students
-        </a>
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=attendance"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-calendar-check"></i> Attendance
-        </a>
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=progress"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-chart-line"></i> Student Progress
-        </a>
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=performance"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-ranking-star"></i> Performance
-        </a>
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=notifications"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-bell"></i> Notifications
-        </a>
-
-        <a href="${pageContext.request.contextPath}/TeacherServlet?action=profile"
-           class="teacher-nav-link">
-            <i class="fa-solid fa-user-circle"></i> Profile
-        </a>
-
-    </nav>
-
-    <div class="sidebar-bottom">
-
-        <a href="${pageContext.request.contextPath}/LogoutServlet"
-           class="logout-link">
-            <i class="fa-solid fa-right-from-bracket"></i>
-            Logout
-        </a>
-
-    </div>
-
-</aside>
+<% request.setAttribute("tActivePage", "courses"); %>
+<jsp:include page="/includes/teacher-sidebar.jsp" />
 
 
 <main class="teacher-main">
@@ -217,5 +149,6 @@
 
 </div>
 
+<jsp:include page="/includes/teacher-settings-modal.jsp" />
 </body>
 </html>

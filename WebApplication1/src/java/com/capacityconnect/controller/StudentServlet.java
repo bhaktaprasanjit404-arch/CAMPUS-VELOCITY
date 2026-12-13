@@ -88,6 +88,14 @@ public class StudentServlet extends HttpServlet {
                 showProfile(request, response, studentId);
                 break;
 
+            case "assignments":
+                showAssignments(request, response, studentId);
+                break;
+
+            case "doubts":
+                showDoubts(request, response, studentId);
+                break;
+
             case "updateProfile":
                 handleUpdateProfile(request, response, studentId);
                 break;
@@ -280,6 +288,38 @@ public class StudentServlet extends HttpServlet {
         request.setAttribute("enrolledCourses", enrolledCourses);
 
         request.getRequestDispatcher("/user/profile.jsp").forward(request, response);
+    }
+
+    // =====================================================
+    // SHOW ASSIGNMENTS PAGE
+    // =====================================================
+    private void showAssignments(HttpServletRequest request, HttpServletResponse response, int studentId)
+            throws ServletException, IOException {
+        Student student = getStudentOrFallback(request, studentId);
+        Map<String, Object> stats = studentDAO.getDashboardStats(studentId);
+        List<Map<String, Object>> assignments = studentDAO.getStudentAssignments(studentId);
+
+        request.setAttribute("student", student);
+        request.setAttribute("stats", stats);
+        request.setAttribute("assignments", assignments);
+
+        request.getRequestDispatcher("/user/assignments.jsp").forward(request, response);
+    }
+
+    // =====================================================
+    // SHOW DOUBT FORUM PAGE
+    // =====================================================
+    private void showDoubts(HttpServletRequest request, HttpServletResponse response, int studentId)
+            throws ServletException, IOException {
+        Student student = getStudentOrFallback(request, studentId);
+        Map<String, Object> stats = studentDAO.getDashboardStats(studentId);
+        List<Map<String, Object>> enrolledCourses = studentDAO.getEnrolledCourses(studentId);
+
+        request.setAttribute("student", student);
+        request.setAttribute("stats", stats);
+        request.setAttribute("enrolledCourses", enrolledCourses);
+
+        request.getRequestDispatcher("/user/doubts.jsp").forward(request, response);
     }
 
     // =====================================================
