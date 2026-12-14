@@ -44,6 +44,10 @@
                         <i class="fa-solid fa-star" style="color: #F59E0B;"></i>
                         <span id="theaterRatingBadge">4.8 (0)</span>
                     </span>
+                    <a href="#" target="_blank" rel="noopener noreferrer" class="yt-action-pill yt-watch-on-yt-pill" id="theaterYoutubeLinkBtn" style="display: none; text-decoration: none;" title="Watch this video directly on YouTube">
+                        <i class="fa-brands fa-youtube" style="color: #FF0000; font-size: 16px;"></i>
+                        <span>YouTube</span>
+                    </a>
                 </div>
             </div>
 

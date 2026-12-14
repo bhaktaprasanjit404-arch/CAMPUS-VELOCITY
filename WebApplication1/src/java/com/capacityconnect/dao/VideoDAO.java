@@ -245,7 +245,9 @@ public class VideoDAO {
             }
         }
 
-        sql.append("ORDER BY CASE WHEN lv.source_type IN ('TEACHER_RECORDED','UPLOADED') THEN 0 ELSE 1 END, lv.created_at DESC, lv.views_count DESC, lv.id ASC");
+        sql.append("ORDER BY CASE WHEN lv.source_type IN ('TEACHER_RECORDED','UPLOADED') THEN 0 "
+                + "WHEN lv.source_type = 'YOUTUBE' THEN 1 ELSE 2 END, "
+                + "lv.created_at DESC, lv.views_count DESC, lv.id ASC");
 
         try (Connection con = DBConnection.getConnection()) {
             if (con != null) {
@@ -284,12 +286,149 @@ public class VideoDAO {
             results.add(v);
         }
         results.sort((a, b) -> {
-            int aRec = ("TEACHER_RECORDED".equals(a.getSourceType()) || "UPLOADED".equals(a.getSourceType())) ? 0 : 1;
-            int bRec = ("TEACHER_RECORDED".equals(b.getSourceType()) || "UPLOADED".equals(b.getSourceType())) ? 0 : 1;
-            if (aRec != bRec) return Integer.compare(aRec, bRec);
+            int aRank = sourceRank(a.getSourceType());
+            int bRank = sourceRank(b.getSourceType());
+            if (aRank != bRank) return Integer.compare(aRank, bRank);
             return Integer.compare(b.getId(), a.getId());
         });
         return results;
+    }
+
+    private static int sourceRank(String sourceType) {
+        if ("TEACHER_RECORDED".equals(sourceType) || "UPLOADED".equals(sourceType)) return 0;
+        if ("YOUTUBE".equals(sourceType)) return 1;
+        return 2;
+    }
+
+    /**
+     * Upserts fetched YouTube videos by videoUrl so each real YouTube video gets a persistent,
+     * unique database/memory ID (enabling likes, view counts, 5-star reviews, and comments)
+     * without creating duplicates across repeated searches.
+     */
+    public List<LearningVideo> upsertYouTubeVideos(List<LearningVideo> ytVideos, int currentUserId) {
+        if (ytVideos == null || ytVideos.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<LearningVideo> resolved = new ArrayList<>();
+        Set<String> seenUrls = new LinkedHashSet<>();
+
+        try (Connection con = DBConnection.getConnection()) {
+            for (LearningVideo v : ytVideos) {
+                if (v == null || v.getVideoUrl() == null || v.getVideoUrl().trim().isEmpty()) continue;
+                String url = clip(v.getVideoUrl().trim(), 490);
+                if (!seenUrls.add(url)) continue;
+
+                LearningVideo stored = upsertSingleYouTubeVideo(con, v, url, currentUserId);
+                if (stored != null) {
+                    resolved.add(stored);
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("upsertYouTubeVideos DB error: " + e.getMessage());
+        }
+        return resolved;
+    }
+
+    private LearningVideo upsertSingleYouTubeVideo(Connection con, LearningVideo v, String url, int currentUserId) {
+        String title = clip(v.getTitle(), 250);
+        String topic = clip(v.getTopic() != null ? v.getTopic() : "Technology", 95);
+        String language = clip(v.getLanguage() != null ? v.getLanguage() : "English", 28);
+        String desc = v.getDescription() != null ? v.getDescription() : "";
+        String instructor = clip(v.getInstructorName() != null ? v.getInstructorName() : "YouTube Educator", 115);
+        String durLabel = clip(v.getDurationLabel() != null ? v.getDurationLabel() : "15:00", 18);
+        int durSec = v.getDurationSeconds() > 0 ? v.getDurationSeconds() : 900;
+        String thumb = clip(v.getThumbnailUrl() != null ? v.getThumbnailUrl() : "images/video-preview.png", 490);
+        int views = Math.max(0, v.getViewsCount());
+        int likes = Math.max(0, v.getLikesCount());
+        double avgRating = v.getAvgRating() > 0 ? v.getAvgRating() : 4.85;
+
+        if (con != null) {
+            try {
+                String findSql = "SELECT lv.*, EXISTS(SELECT 1 FROM video_likes vl WHERE vl.video_id = lv.id AND vl.user_id = ?) AS is_liked "
+                        + "FROM learning_videos lv WHERE lv.video_url = ? LIMIT 1";
+                try (PreparedStatement ps = con.prepareStatement(findSql)) {
+                    ps.setInt(1, currentUserId);
+                    ps.setString(2, url);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            return mapVideoRow(rs);
+                        }
+                    }
+                }
+
+                String insertSql = "INSERT INTO learning_videos "
+                        + "(course_id, teacher_id, title, topic, language, description, instructor_name, "
+                        + "duration_label, duration_seconds, thumbnail_url, video_url, source_type, "
+                        + "views_count, likes_count, avg_rating, review_count) "
+                        + "VALUES (NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'YOUTUBE', ?, ?, ?, 0)";
+                try (PreparedStatement ps = con.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
+                    ps.setString(1, title);
+                    ps.setString(2, topic);
+                    ps.setString(3, language);
+                    ps.setString(4, desc);
+                    ps.setString(5, instructor);
+                    ps.setString(6, durLabel);
+                    ps.setInt(7, durSec);
+                    ps.setString(8, thumb);
+                    ps.setString(9, url);
+                    ps.setInt(10, views);
+                    ps.setInt(11, likes);
+                    ps.setDouble(12, avgRating);
+                    ps.executeUpdate();
+                    try (ResultSet rs = ps.getGeneratedKeys()) {
+                        if (rs.next()) {
+                            v.setId(rs.getInt(1));
+                        }
+                    }
+                }
+                v.setTitle(title);
+                v.setTopic(topic);
+                v.setLanguage(language);
+                v.setInstructorName(instructor);
+                v.setDurationLabel(durLabel);
+                v.setDurationSeconds(durSec);
+                v.setThumbnailUrl(thumb);
+                v.setVideoUrl(url);
+                v.setSourceType("YOUTUBE");
+                if (v.getCreatedAt() == null) {
+                    v.setCreatedAt(new Timestamp(System.currentTimeMillis()));
+                }
+                return v;
+            } catch (Exception e) {
+                System.err.println("upsertSingleYouTubeVideo DB error, using memory store: " + e.getMessage());
+            }
+        }
+
+        synchronized (MEMORY_VIDEOS) {
+            for (LearningVideo existing : MEMORY_VIDEOS) {
+                if (url.equals(existing.getVideoUrl())) {
+                    Set<Integer> likers = MEMORY_LIKES.get("v" + existing.getId());
+                    existing.setLikedByCurrentUser(likers != null && likers.contains(currentUserId));
+                    return existing;
+                }
+            }
+            v.setId(MEM_VIDEO_SEQ.incrementAndGet());
+            v.setTitle(title);
+            v.setTopic(topic);
+            v.setLanguage(language);
+            v.setInstructorName(instructor);
+            v.setDurationLabel(durLabel);
+            v.setDurationSeconds(durSec);
+            v.setThumbnailUrl(thumb);
+            v.setVideoUrl(url);
+            v.setSourceType("YOUTUBE");
+            if (v.getCreatedAt() == null) {
+                v.setCreatedAt(new Timestamp(System.currentTimeMillis()));
+            }
+            MEMORY_VIDEOS.add(0, v);
+            return v;
+        }
+    }
+
+    private static String clip(String val, int maxLen) {
+        if (val == null) return "";
+        String trimmed = val.trim();
+        return trimmed.length() > maxLen ? trimmed.substring(0, maxLen) : trimmed;
     }
 
     public LearningVideo getVideoById(int videoId, int currentUserId) {

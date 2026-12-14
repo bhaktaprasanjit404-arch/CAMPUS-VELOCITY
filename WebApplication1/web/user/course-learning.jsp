@@ -206,6 +206,10 @@
                                     <i class="fa-solid fa-thumbs-up"></i> <span id="hubLikeCount">0</span>
                                 </button>
                                 <span class="yt-action-pill"><i class="fa-solid fa-star" style="color: #F59E0B;"></i> <span id="hubRatingBadge">4.8 (0)</span></span>
+                                <a href="#" target="_blank" rel="noopener noreferrer" class="yt-action-pill yt-watch-on-yt-pill" id="hubYoutubeLinkBtn" style="display: none; text-decoration: none;" title="Watch this video directly on YouTube">
+                                    <i class="fa-brands fa-youtube" style="color: #FF0000; font-size: 16px;"></i>
+                                    <span>YouTube</span>
+                                </a>
                             </div>
                         </div>
 
@@ -293,7 +297,8 @@
             ratingId: 'hubRatingBadge',
             commentsListId: 'hubCommentsList',
             commentFormId: 'hubCommentForm',
-            playerLangSelectId: 'hubPlayerLangSelect'
+            playerLangSelectId: 'hubPlayerLangSelect',
+            youtubeLinkId: 'hubYoutubeLinkBtn'
         });
 
         function esc(s) {
@@ -311,6 +316,10 @@
         function fetchAndRender(autoPlayFirst) {
             const langSel = document.getElementById('hubLangFilter');
             const lang = langSel ? langSel.value : 'All';
+            const grid = document.getElementById('hubFullCatalogGrid');
+            if (grid) {
+                grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:28px;color:#64748B;font-size:13px;"><i class="fa-brands fa-youtube" style="color:#FF0000;margin-right:6px;"></i>Loading topic videos...</div>';
+            }
             const params = new URLSearchParams({ action: 'list', topic: activeTopic, lang: lang, q: activeQuery });
 
             fetch(ctx + '/VideoServlet?' + params.toString())
@@ -325,6 +334,11 @@
                     renderGrid();
                     if (autoPlayFirst && videosList.length > 0) {
                         selectVideo(videosList[0]);
+                    }
+                })
+                .catch(() => {
+                    if (grid) {
+                        grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:28px;color:#64748B;font-size:13px;">Unable to load videos right now.</div>';
                     }
                 });
         }
@@ -347,20 +361,28 @@
             }
             listEl.innerHTML = videosList.slice(0, 24).map(v => {
                 const isRec = v.sourceType === 'TEACHER_RECORDED' || v.sourceType === 'UPLOADED';
+                const ytWatchUrl = window.CC_YOUTUBE_HELPERS ? window.CC_YOUTUBE_HELPERS.toYouTubeWatchUrl(v.videoUrl) : null;
                 return `
                     <div class="yt-upnext-item \${v.id === activeVideoId ? 'active' : ''}" data-id="\${v.id}">
                         <img class="yt-upnext-thumb" src="\${esc(v.thumbnailUrl)}" alt="">
                         <div style="flex:1;min-width:0;">
                             <div style="font-size:12.5px;font-weight:700;color:#0F172A;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">\${esc(v.title)}</div>
-                            <div style="font-size:11px;color:#64748B;margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;">
+                            <div style="font-size:11px;color:#64748B;margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                                 <span style="color:#FF385C;font-weight:700;">\${esc(v.topic)}</span>
                                 <span>&bull; \${esc(v.language)}</span>
                                 \${isRec ? '<span style="color:#15803D;font-weight:800;">&bull; Teacher</span>' : ''}
                             </div>
                         </div>
+                        \${ytWatchUrl ? `<a href="\${esc(ytWatchUrl)}" target="_blank" rel="noopener noreferrer" class="yt-inline-yt-link" title="Watch directly on YouTube"><i class="fa-brands fa-youtube"></i></a>` : ''}
                     </div>
                 `;
             }).join('');
+
+            listEl.querySelectorAll('.yt-inline-yt-link').forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                });
+            });
 
             listEl.querySelectorAll('.yt-upnext-item').forEach(item => {
                 item.addEventListener('click', () => {
@@ -376,12 +398,14 @@
             if (!grid) return;
             grid.innerHTML = videosList.map(v => {
                 const isRec = v.sourceType === 'TEACHER_RECORDED' || v.sourceType === 'UPLOADED';
+                const ytWatchUrl = window.CC_YOUTUBE_HELPERS ? window.CC_YOUTUBE_HELPERS.toYouTubeWatchUrl(v.videoUrl) : null;
                 return `
                     <div class="yt-video-card" data-id="\${v.id}">
                         <div class="yt-thumb-box">
                             <img src="\${esc(v.thumbnailUrl)}" alt="\${esc(v.title)}" loading="lazy">
                             <span class="yt-thumb-lang">\${esc(v.language)}</span>
                             \${isRec ? '<span class="yt-thumb-rec-badge"><i class="fa-solid fa-video"></i> Teacher</span>' : ''}
+                            \${ytWatchUrl ? `<a href="\${esc(ytWatchUrl)}" target="_blank" rel="noopener noreferrer" class="yt-thumb-yt-badge\${isRec ? ' below-rec' : ''}" title="Watch directly on YouTube"><i class="fa-brands fa-youtube"></i><span>YouTube</span></a>` : ''}
                             <span class="yt-thumb-duration">\${esc(v.durationLabel)}</span>
                             <div class="yt-thumb-play-hover"><span><i class="fa-solid fa-play"></i></span></div>
                         </div>
@@ -396,6 +420,12 @@
                     </div>
                 `;
             }).join('');
+
+            grid.querySelectorAll('.yt-thumb-yt-badge').forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                });
+            });
 
             grid.querySelectorAll('.yt-video-card').forEach(card => {
                 card.addEventListener('click', () => {

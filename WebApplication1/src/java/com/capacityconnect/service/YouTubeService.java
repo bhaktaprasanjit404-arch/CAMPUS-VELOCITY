@@ -12,6 +12,11 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,6 +53,24 @@ public class YouTubeService {
             .connectTimeout(Duration.ofSeconds(12))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
+
+    private static final long CACHE_TTL_MS = 20L * 60L * 1000L;
+    private static final Map<String, CacheEntry> SEARCH_CACHE = new ConcurrentHashMap<>();
+    private static final ExecutorService FETCH_POOL = Executors.newFixedThreadPool(6, r -> {
+        Thread t = new Thread(r, "yt-fetch-worker");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final class CacheEntry {
+        final long timestamp;
+        final List<LearningVideo> videos;
+
+        CacheEntry(long timestamp, List<LearningVideo> videos) {
+            this.timestamp = timestamp;
+            this.videos = videos;
+        }
+    }
 
     private static volatile String cachedApiKey;
 
@@ -98,21 +121,99 @@ public class YouTubeService {
 
     /**
      * Searches YouTube for real, embeddable, learning-related videos matching query and optional language.
+     * Uses an in-memory TTL cache so repeated topic/query switches are instantaneous.
      */
     public List<LearningVideo> searchEducationalVideos(String rawQuery, String topicHint, String language, int maxResults) {
         if (rawQuery == null || rawQuery.trim().isEmpty()) {
             return Collections.emptyList();
         }
         int limit = Math.min(20, Math.max(1, maxResults));
-        String query = ensureEducationalQuery(rawQuery.trim(), language);
+        String trimmedQuery = rawQuery.trim();
+        String safeTopic = topicHint != null ? topicHint.trim() : "";
+        String safeLang = language != null && !language.trim().isEmpty() ? language.trim() : "All";
+        String cacheKey = (trimmedQuery.toLowerCase(Locale.ROOT) + "|"
+                + safeTopic.toLowerCase(Locale.ROOT) + "|"
+                + safeLang.toLowerCase(Locale.ROOT) + "|" + limit);
+
+        CacheEntry cached = SEARCH_CACHE.get(cacheKey);
+        if (cached != null && (System.currentTimeMillis() - cached.timestamp) < CACHE_TTL_MS) {
+            return copyVideoList(cached.videos);
+        }
+
+        String query = ensureEducationalQuery(expandTopicKeywords(trimmedQuery), safeLang);
+        List<LearningVideo> results = Collections.emptyList();
 
         if (isApiKeyConfigured()) {
-            List<LearningVideo> apiResults = searchViaDataApiV3(query, rawQuery.trim(), topicHint, language, limit);
-            if (!apiResults.isEmpty()) {
-                return apiResults;
+            results = searchViaDataApiV3(query, trimmedQuery, safeTopic, safeLang, limit);
+        }
+        if (results.isEmpty()) {
+            results = searchViaPublicYouTube(query, safeTopic, safeLang, limit);
+        }
+        if (!results.isEmpty()) {
+            SEARCH_CACHE.put(cacheKey, new CacheEntry(System.currentTimeMillis(), copyVideoList(results)));
+        }
+        return results;
+    }
+
+    /**
+     * Fetches a balanced, interleaved set of real YouTube educational videos across core topics
+     * when the student views "All Topics" without a search query.
+     */
+    public List<LearningVideo> searchAcrossCoreTopics(String language, int maxResults) {
+        int limit = Math.min(24, Math.max(1, maxResults));
+        String safeLang = language != null && !language.trim().isEmpty() ? language.trim() : "All";
+        String cacheKey = "__ALL_TOPICS__|" + safeLang.toLowerCase(Locale.ROOT) + "|" + limit;
+
+        CacheEntry cached = SEARCH_CACHE.get(cacheKey);
+        if (cached != null && (System.currentTimeMillis() - cached.timestamp) < CACHE_TTL_MS) {
+            return copyVideoList(cached.videos);
+        }
+
+        String[] coreTopics = {
+            "Java", "Python", "Data Structures", "AI & ML", "Web Development", "Agriculture"
+        };
+        int perTopic = Math.max(2, (int) Math.ceil((double) limit / coreTopics.length));
+
+        List<CompletableFuture<List<LearningVideo>>> futures = new ArrayList<>();
+        for (String topic : coreTopics) {
+            futures.add(CompletableFuture.supplyAsync(
+                    () -> searchEducationalVideos(topic, topic, safeLang, perTopic),
+                    FETCH_POOL));
+        }
+
+        List<List<LearningVideo>> buckets = new ArrayList<>();
+        for (CompletableFuture<List<LearningVideo>> f : futures) {
+            try {
+                buckets.add(f.get(14, TimeUnit.SECONDS));
+            } catch (Exception ignored) {
+                buckets.add(Collections.emptyList());
             }
         }
-        return searchViaPublicYouTube(query, topicHint, language, limit);
+
+        // Round-robin interleave so every topic is represented in the top cards
+        List<LearningVideo> merged = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+        int idx = 0;
+        boolean addedAny = true;
+        while (merged.size() < limit && addedAny) {
+            addedAny = false;
+            for (List<LearningVideo> bucket : buckets) {
+                if (idx < bucket.size()) {
+                    addedAny = true;
+                    LearningVideo v = bucket.get(idx);
+                    if (v.getVideoUrl() != null && seenUrls.add(v.getVideoUrl())) {
+                        merged.add(v);
+                        if (merged.size() >= limit) break;
+                    }
+                }
+            }
+            idx++;
+        }
+
+        if (!merged.isEmpty()) {
+            SEARCH_CACHE.put(cacheKey, new CacheEntry(System.currentTimeMillis(), copyVideoList(merged)));
+        }
+        return merged;
     }
 
     /**
@@ -178,7 +279,12 @@ public class YouTubeService {
             if (json == null) return ids;
             Object parsed = parseJson(json);
             if (!(parsed instanceof Map)) return ids;
-            Object itemsObj = ((Map<String, Object>) parsed).get("items");
+            Map<String, Object> root = (Map<String, Object>) parsed;
+            if (root.containsKey("error")) {
+                System.err.println("YouTube Data API v3 search error response: " + root.get("error"));
+                return ids;
+            }
+            Object itemsObj = root.get("items");
             if (!(itemsObj instanceof List)) return ids;
 
             for (Object itemObj : (List<Object>) itemsObj) {
@@ -268,7 +374,7 @@ public class YouTubeService {
     }
 
     // =========================================================================
-    // 2. PUBLIC YOUTUBE SEARCH + OEMBED FALLBACK (NO API KEY REQUIRED)
+    // 2. PUBLIC YOUTUBE SEARCH + OEMBED EMBEDDABILITY VERIFICATION
     // =========================================================================
     private List<LearningVideo> searchViaPublicYouTube(String query, String topicHint, String language, int limit) {
         List<LearningVideo> out = new ArrayList<>();
@@ -278,13 +384,56 @@ public class YouTubeService {
                     + "&sp=EgIQAQ%3D%3D";
             String html = httpGet(searchUrl, 16);
             if (html == null || html.isEmpty()) return out;
+            out = parseVideoRenderersFromHtml(html, topicHint, language, limit);
+            if (out.isEmpty() && topicHint != null && !topicHint.trim().isEmpty()) {
+                String retryUrl = "https://www.youtube.com/results?search_query="
+                        + URLEncoder.encode(topicHint.trim() + " tutorial", StandardCharsets.UTF_8)
+                        + "&sp=EgIQAQ%3D%3D";
+                String retryHtml = httpGet(retryUrl, 14);
+                if (retryHtml != null && !retryHtml.isEmpty()) {
+                    out = parseVideoRenderersFromHtml(retryHtml, topicHint, language, limit);
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Public YouTube search fallback error: " + e.getMessage());
+        }
+        return out;
+    }
 
-            Matcher m = YT_RENDERER_ID_PATTERN.matcher(html);
-            Set<String> seen = new LinkedHashSet<>();
-            while (m.find() && out.size() < limit) {
-                String vid = m.group(1);
-                if (!seen.add(vid)) continue;
+    /**
+     * Extracts real YouTube video metadata directly from ytInitialData's videoRenderer JSON blocks
+     * and verifies embeddability in parallel via YouTube oEmbed so non-embeddable videos are filtered out.
+     */
+    @SuppressWarnings("unchecked")
+    List<LearningVideo> parseVideoRenderersFromHtml(String html, String topicHint, String language, int limit) {
+        return parseVideoRenderersFromHtml(html, topicHint, language, limit, true);
+    }
 
+    @SuppressWarnings("unchecked")
+    List<LearningVideo> parseVideoRenderersFromHtml(String html, String topicHint, String language, int limit, boolean verifyEmbeddable) {
+        List<LearningVideo> candidates = new ArrayList<>();
+        if (html == null || html.isEmpty()) return candidates;
+
+        int candidateCap = verifyEmbeddable ? Math.min(24, limit + 6) : limit;
+        Matcher m = YT_RENDERER_ID_PATTERN.matcher(html);
+        Set<String> seen = new LinkedHashSet<>();
+        while (m.find() && candidates.size() < candidateCap) {
+            String vid = m.group(1);
+            if (!seen.add(vid)) continue;
+
+            LearningVideo v = null;
+            int objStart = html.indexOf('{', m.start());
+            if (objStart >= 0) {
+                String jsonBlock = extractBalancedJsonObject(html, objStart);
+                if (jsonBlock != null) {
+                    Object parsed = parseJson(jsonBlock);
+                    if (parsed instanceof Map) {
+                        v = buildVideoFromRendererMap((Map<String, Object>) parsed, vid, topicHint, language);
+                    }
+                }
+            }
+
+            if (v == null) {
                 int end = Math.min(html.length(), m.start() + 6000);
                 String chunk = html.substring(m.start(), end);
                 String durLabel = "15:00";
@@ -297,16 +446,239 @@ public class YouTubeService {
                         durLabel = dm2.group(1);
                     }
                 }
+                v = fetchViaOEmbed(vid, topicHint, language, durLabel);
+            }
 
-                LearningVideo v = fetchViaOEmbed(vid, topicHint, language, durLabel);
-                if (v != null) {
-                    out.add(v);
+            if (v != null) {
+                candidates.add(v);
+            }
+        }
+
+        if (!verifyEmbeddable || candidates.isEmpty()) {
+            return candidates.size() > limit ? new ArrayList<>(candidates.subList(0, limit)) : candidates;
+        }
+
+        // Parallel oEmbed embeddability check (~300-500ms total) to drop videos whose owner blocked embedding
+        List<CompletableFuture<Boolean>> checks = new ArrayList<>(candidates.size());
+        for (LearningVideo cand : candidates) {
+            final String watchUrl = cand.getVideoUrl();
+            checks.add(CompletableFuture.supplyAsync(() -> isEmbeddableViaOEmbed(watchUrl), FETCH_POOL));
+        }
+
+        List<LearningVideo> verified = new ArrayList<>();
+        for (int i = 0; i < candidates.size(); i++) {
+            boolean ok = true;
+            try {
+                ok = checks.get(i).get(4, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                ok = true;
+            }
+            if (ok) {
+                verified.add(candidates.get(i));
+                if (verified.size() >= limit) break;
+            }
+        }
+
+        if (verified.isEmpty()) {
+            return candidates.size() > limit ? new ArrayList<>(candidates.subList(0, limit)) : candidates;
+        }
+        return verified;
+    }
+
+    private boolean isEmbeddableViaOEmbed(String watchUrl) {
+        if (watchUrl == null || watchUrl.isEmpty()) return false;
+        try {
+            String oeUrl = "https://www.youtube.com/oembed?url="
+                    + URLEncoder.encode(watchUrl, StandardCharsets.UTF_8)
+                    + "&format=json";
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(oeUrl))
+                    .timeout(Duration.ofSeconds(4))
+                    .header("User-Agent", USER_AGENT)
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int code = resp.statusCode();
+            if (code == 401 || code == 403 || code == 404) {
+                return false;
+            }
+            return code >= 200 && code < 300;
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    private LearningVideo buildVideoFromRendererMap(Map<String, Object> r, String videoId, String topicHint, String languageHint) {
+        String title = extractRunsOrSimpleText(r.get("title"));
+        if (title == null || title.trim().isEmpty()) {
+            return null;
+        }
+        String channel = extractRunsOrSimpleText(r.get("ownerText"));
+        if (channel == null || channel.isEmpty()) {
+            channel = extractRunsOrSimpleText(r.get("longBylineText"));
+        }
+        if (channel == null || channel.isEmpty()) {
+            channel = extractRunsOrSimpleText(r.get("shortBylineText"));
+        }
+
+        String durLabel = extractRunsOrSimpleText(r.get("lengthText"));
+        if (durLabel == null || !durLabel.matches("^[0-9:]+$")) {
+            durLabel = "15:00";
+        }
+        int durSeconds = parseDurationLabelToSeconds(durLabel);
+
+        String viewText = extractRunsOrSimpleText(r.get("viewCountText"));
+        int views = parseViewCountText(viewText, 1250);
+
+        String desc = extractSnippetDescription(r.get("detailedMetadataSnippets"));
+        String thumb = extractRendererThumbnail(r.get("thumbnail"), videoId);
+
+        LearningVideo v = new LearningVideo();
+        v.setTitle(title.trim());
+        v.setTopic(inferTopic(topicHint, title, desc));
+        v.setLanguage(inferLanguage(languageHint, title));
+        v.setDescription(trimDescription(desc, title.trim(), channel));
+        v.setInstructorName(channel != null && !channel.trim().isEmpty() ? channel.trim() : "YouTube Educator");
+        v.setDurationLabel(durLabel);
+        v.setDurationSeconds(durSeconds);
+        v.setThumbnailUrl(thumb);
+        v.setVideoUrl("https://www.youtube.com/watch?v=" + videoId);
+        v.setSourceType("YOUTUBE");
+        v.setViewsCount(views);
+        v.setLikesCount(Math.max(45, views / 35));
+        v.setAvgRating(4.85);
+        v.setReviewCount(0);
+        v.setCreatedAt(new Timestamp(System.currentTimeMillis()));
+        return v;
+    }
+
+    private static String extractBalancedJsonObject(String s, int startIdx) {
+        if (startIdx < 0 || startIdx >= s.length() || s.charAt(startIdx) != '{') return null;
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        int maxScan = Math.min(s.length(), startIdx + 120000);
+        for (int i = startIdx; i < maxScan; i++) {
+            char c = s.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else {
+                if (c == '"') {
+                    inString = true;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return s.substring(startIdx, i + 1);
+                    }
                 }
             }
-        } catch (Exception e) {
-            System.err.println("Public YouTube search fallback error: " + e.getMessage());
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractRunsOrSimpleText(Object nodeObj) {
+        Map<String, Object> node = asMap(nodeObj);
+        if (node == null) return null;
+        String simple = asString(node.get("simpleText"));
+        if (simple != null && !simple.isEmpty()) return simple;
+        Object runsObj = node.get("runs");
+        if (runsObj instanceof List) {
+            StringBuilder sb = new StringBuilder();
+            for (Object item : (List<Object>) runsObj) {
+                Map<String, Object> run = asMap(item);
+                if (run != null) {
+                    String txt = asString(run.get("text"));
+                    if (txt != null) sb.append(txt);
+                }
+            }
+            String joined = sb.toString().trim();
+            return joined.isEmpty() ? null : joined;
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractSnippetDescription(Object snippetsObj) {
+        if (!(snippetsObj instanceof List)) return null;
+        List<Object> list = (List<Object>) snippetsObj;
+        if (list.isEmpty()) return null;
+        Map<String, Object> first = asMap(list.get(0));
+        if (first == null) return null;
+        return extractRunsOrSimpleText(first.get("snippetText"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractRendererThumbnail(Object thumbObj, String videoId) {
+        Map<String, Object> map = asMap(thumbObj);
+        if (map != null && map.get("thumbnails") instanceof List) {
+            List<Object> thumbs = (List<Object>) map.get("thumbnails");
+            if (!thumbs.isEmpty()) {
+                Map<String, Object> last = asMap(thumbs.get(thumbs.size() - 1));
+                String u = last != null ? asString(last.get("url")) : null;
+                if (u != null && u.startsWith("http")) return u;
+            }
+        }
+        return "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+    }
+
+    private static int parseViewCountText(String text, int def) {
+        if (text == null || text.isEmpty()) return def;
+        String digits = text.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return def;
+        return parseSafeInt(digits, def);
+    }
+
+    private static List<LearningVideo> copyVideoList(List<LearningVideo> src) {
+        List<LearningVideo> out = new ArrayList<>(src.size());
+        for (LearningVideo v : src) {
+            LearningVideo c = new LearningVideo();
+            c.setId(v.getId());
+            c.setCourseId(v.getCourseId());
+            c.setTeacherId(v.getTeacherId());
+            c.setTitle(v.getTitle());
+            c.setTopic(v.getTopic());
+            c.setLanguage(v.getLanguage());
+            c.setDescription(v.getDescription());
+            c.setInstructorName(v.getInstructorName());
+            c.setDurationLabel(v.getDurationLabel());
+            c.setDurationSeconds(v.getDurationSeconds());
+            c.setThumbnailUrl(v.getThumbnailUrl());
+            c.setVideoUrl(v.getVideoUrl());
+            c.setSourceType(v.getSourceType());
+            c.setViewsCount(v.getViewsCount());
+            c.setLikesCount(v.getLikesCount());
+            c.setAvgRating(v.getAvgRating());
+            c.setReviewCount(v.getReviewCount());
+            c.setCreatedAt(v.getCreatedAt());
+            c.setLikedByCurrentUser(v.isLikedByCurrentUser());
+            out.add(c);
         }
         return out;
+    }
+
+    private static String expandTopicKeywords(String query) {
+        switch (query.toLowerCase(Locale.ROOT)) {
+            case "java": return "Java programming";
+            case "python": return "Python programming";
+            case "data structures": return "Data Structures and Algorithms";
+            case "ai & ml": return "Artificial Intelligence Machine Learning";
+            case "agriculture": return "Smart Agriculture Precision Farming";
+            case "web development": return "Web Development HTML CSS JavaScript React";
+            case "database & sql": return "SQL Database MySQL";
+            case "cloud & devops": return "Cloud Computing Docker Kubernetes DevOps";
+            case "cybersecurity": return "Cybersecurity Ethical Hacking OWASP";
+            case "mobile & career": return "Software Engineering System Design Mobile App Development";
+            default: return query;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -355,18 +727,23 @@ public class YouTubeService {
     // =========================================================================
     private String httpGet(String url, int timeoutSec) {
         try {
-            HttpRequest req = HttpRequest.newBuilder()
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .timeout(Duration.ofSeconds(timeoutSec))
                     .header("User-Agent", USER_AGENT)
                     .header("Accept-Language", "en-US,en;q=0.9")
-                    .GET()
-                    .build();
-            HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    .GET();
+            if (url.contains("youtube.com")) {
+                builder.header("Cookie", "CONSENT=YES+1; SOCS=CAI");
+            }
+            HttpResponse<String> resp = HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                 return resp.body();
             }
-        } catch (Exception ignored) {}
+            System.err.println("YouTube HTTP " + resp.statusCode() + " for " + (url.contains("key=") ? url.replaceAll("key=[^&]+", "key=***") : url));
+        } catch (Exception e) {
+            System.err.println("YouTube HTTP request error: " + e.getMessage());
+        }
         return null;
     }
 

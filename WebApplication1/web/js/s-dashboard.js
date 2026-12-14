@@ -45,7 +45,8 @@
                 ratingId: 'theaterRatingBadge',
                 commentsListId: 'theaterCommentsList',
                 commentFormId: 'theaterCommentForm',
-                playerLangSelectId: 'theaterLangSelect'
+                playerLangSelectId: 'theaterLangSelect',
+                youtubeLinkId: 'theaterYoutubeLinkBtn'
             });
         }
 
@@ -68,6 +69,10 @@
         if (langBadge) {
             langBadge.textContent = lang === 'All' ? 'All Languages' : lang;
         }
+        const grid = document.getElementById('dashboardVideosGrid');
+        if (grid) {
+            grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:28px;color:#64748B;font-size:13px;"><i class="fa-brands fa-youtube" style="color:#FF0000;margin-right:6px;"></i>Loading topic videos...</div>`;
+        }
 
         const params = new URLSearchParams({
             action: 'list',
@@ -83,7 +88,11 @@
                 renderVideoGrid(cachedVideos.slice(0, 8));
                 updateContinueLearningCard(cachedVideos);
             })
-            .catch(() => {});
+            .catch(() => {
+                if (grid) {
+                    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:28px;color:#64748B;font-size:13px;">Unable to load videos right now. Please try again.</div>`;
+                }
+            });
     }
 
     function updateContinueLearningCard(videos) {
@@ -109,12 +118,14 @@
 
         grid.innerHTML = videos.map(v => {
             const isRec = v.sourceType === 'TEACHER_RECORDED' || v.sourceType === 'UPLOADED';
+            const ytWatchUrl = window.CC_YOUTUBE_HELPERS ? window.CC_YOUTUBE_HELPERS.toYouTubeWatchUrl(v.videoUrl) : null;
             return `
                 <div class="yt-video-card" data-vid-id="${v.id}">
                     <div class="yt-thumb-box">
                         <img src="${escapeHtml(v.thumbnailUrl)}" alt="${escapeHtml(v.title)}" loading="lazy">
                         <span class="yt-thumb-lang">${escapeHtml(v.language)}</span>
                         ${isRec ? `<span class="yt-thumb-rec-badge"><i class="fa-solid fa-circle-dot"></i> Teacher Video</span>` : ''}
+                        ${ytWatchUrl ? `<a href="${escapeHtml(ytWatchUrl)}" target="_blank" rel="noopener noreferrer" class="yt-thumb-yt-badge${isRec ? ' below-rec' : ''}" title="Watch directly on YouTube"><i class="fa-brands fa-youtube"></i><span>YouTube</span></a>` : ''}
                         <span class="yt-thumb-duration">${escapeHtml(v.durationLabel || '12:00')}</span>
                         <div class="yt-thumb-play-hover"><span><i class="fa-solid fa-play"></i></span></div>
                     </div>
@@ -129,6 +140,12 @@
                 </div>
             `;
         }).join('');
+
+        grid.querySelectorAll('.yt-thumb-yt-badge').forEach(link => {
+            link.addEventListener('click', (e) => {
+                e.stopPropagation();
+            });
+        });
 
         grid.querySelectorAll('.yt-video-card').forEach(card => {
             card.addEventListener('click', () => {
@@ -225,6 +242,12 @@
                     dropdown.innerHTML = html;
                     dropdown.classList.add('active');
 
+                    dropdown.querySelectorAll('.yt-inline-yt-link').forEach(link => {
+                        link.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                        });
+                    });
+
                     dropdown.querySelectorAll('.search-rec-item').forEach(row => {
                         row.addEventListener('click', () => {
                             const id = parseInt(row.getAttribute('data-rec-id'), 10);
@@ -240,6 +263,7 @@
         };
 
         function renderSearchItem(v) {
+            const ytWatchUrl = window.CC_YOUTUBE_HELPERS ? window.CC_YOUTUBE_HELPERS.toYouTubeWatchUrl(v.videoUrl) : null;
             return `
                 <div class="search-rec-item" data-rec-id="${v.id}">
                     <img class="search-rec-thumb" src="${escapeHtml(v.thumbnailUrl)}" alt="">
@@ -252,6 +276,7 @@
                             <span>${escapeHtml(v.durationLabel || '12:00')}</span>
                         </div>
                     </div>
+                    ${ytWatchUrl ? `<a href="${escapeHtml(ytWatchUrl)}" target="_blank" rel="noopener noreferrer" class="yt-inline-yt-link" title="Watch directly on YouTube"><i class="fa-brands fa-youtube"></i></a>` : ''}
                     <button type="button" class="search-rec-play-chip"><i class="fa-solid fa-play"></i> Watch</button>
                 </div>
             `;

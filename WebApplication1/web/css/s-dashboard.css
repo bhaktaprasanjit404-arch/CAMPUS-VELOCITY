@@ -2155,6 +2155,7 @@ body::after {
     position: absolute;
     bottom: 8px;
     right: 8px;
+    z-index: 3;
     background: rgba(15, 23, 42, 0.85);
     color: #FFFFFF;
     font-size: 11px;
@@ -2166,6 +2167,7 @@ body::after {
     position: absolute;
     top: 8px;
     left: 8px;
+    z-index: 3;
     background: rgba(255, 255, 255, 0.94);
     color: #0F172A;
     font-size: 10.5px;
@@ -2178,6 +2180,7 @@ body::after {
     position: absolute;
     top: 8px;
     right: 8px;
+    z-index: 3;
     background: linear-gradient(135deg, #FF385C, #E11D48);
     color: #FFFFFF;
     font-size: 10px;
@@ -2188,9 +2191,40 @@ body::after {
     align-items: center;
     gap: 4px;
 }
+.yt-thumb-yt-badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.96);
+    color: #0F172A;
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 999px;
+    text-decoration: none;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22);
+    transition: transform 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.yt-thumb-yt-badge.below-rec {
+    top: 34px;
+}
+.yt-thumb-yt-badge i {
+    color: #FF0000;
+    font-size: 14px;
+}
+.yt-thumb-yt-badge:hover {
+    transform: scale(1.06);
+    background: #FFFFFF;
+    box-shadow: 0 5px 14px rgba(255, 0, 0, 0.28);
+}
 .yt-thumb-play-hover {
     position: absolute;
     inset: 0;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2399,6 +2433,40 @@ body::after {
     border-radius: 999px;
     font-size: 11px;
     font-weight: 800;
+}
+.yt-badge-yt {
+    background: #FEE2E2;
+    color: #DC2626;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.yt-inline-yt-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: #FEF2F2;
+    color: #FF0000;
+    font-size: 15px;
+    text-decoration: none;
+    flex-shrink: 0;
+    transition: transform 0.15s ease, background 0.15s ease;
+}
+.yt-inline-yt-link:hover {
+    background: #FEE2E2;
+    transform: scale(1.08);
+}
+.yt-watch-on-yt-pill:hover {
+    background: #FEF2F2;
+    border-color: #FCA5A5;
+    color: #DC2626;
 }
 .yt-instructor-tag {
     color: #475569;

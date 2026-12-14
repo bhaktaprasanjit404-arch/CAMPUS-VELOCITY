@@ -3,6 +3,7 @@ package com.capacityconnect.controller;
 import com.capacityconnect.dao.VideoDAO;
 import com.capacityconnect.model.LearningVideo;
 import com.capacityconnect.model.VideoComment;
+import com.capacityconnect.service.YouTubeService;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.MultipartConfig;
@@ -33,10 +34,12 @@ import java.util.*;
 public class VideoServlet extends HttpServlet {
 
     private VideoDAO videoDAO;
+    private YouTubeService youTubeService;
 
     @Override
     public void init() {
         videoDAO = new VideoDAO();
+        youTubeService = new YouTubeService();
     }
 
     private Path getVideoStorageDir() {
@@ -118,7 +121,7 @@ public class VideoServlet extends HttpServlet {
     }
 
     // =====================================================
-    // LIST & SEARCH VIDEOS
+    // LIST & SEARCH VIDEOS (TEACHER RECORDINGS + REAL YOUTUBE)
     // =====================================================
     private void handleListVideos(HttpServletRequest request, HttpServletResponse response) throws IOException {
         int userId = getSessionUserId(request);
@@ -127,7 +130,12 @@ public class VideoServlet extends HttpServlet {
         String lang = request.getParameter("lang");
         Integer teacherId = parseIntOrNull(request.getParameter("teacherId"));
 
-        List<LearningVideo> videos = videoDAO.getVideos(q, topic, lang, teacherId, userId);
+        List<LearningVideo> videos;
+        if (teacherId != null && teacherId > 0) {
+            videos = videoDAO.getVideos(q, topic, lang, teacherId, userId);
+        } else {
+            videos = fetchLiveVideosWithFallback(q, topic, lang, userId, 12);
+        }
 
         StringBuilder sb = new StringBuilder();
         sb.append("{\"ok\":true,\"total\":").append(videos.size()).append(",\"videos\":[");
@@ -147,12 +155,12 @@ public class VideoServlet extends HttpServlet {
         String q = request.getParameter("q");
         String lang = request.getParameter("lang");
 
-        List<LearningVideo> exact = videoDAO.getVideos(q, null, lang, null, userId);
+        List<LearningVideo> exact = fetchLiveVideosWithFallback(q, null, lang, userId, 8);
         List<LearningVideo> related = new ArrayList<>();
 
         if (!exact.isEmpty()) {
             String topTopic = exact.get(0).getTopic();
-            List<LearningVideo> sameTopic = videoDAO.getVideos(null, topTopic, lang, null, userId);
+            List<LearningVideo> sameTopic = fetchLiveVideosWithFallback(null, topTopic, lang, userId, 8);
             Set<Integer> seen = new HashSet<>();
             for (LearningVideo v : exact) seen.add(v.getId());
             for (LearningVideo v : sameTopic) {
@@ -163,7 +171,7 @@ public class VideoServlet extends HttpServlet {
             }
         } else if (q != null && !q.trim().isEmpty()) {
             // Fallback across all languages if specific language had no match
-            exact = videoDAO.getVideos(q, null, "All", null, userId);
+            exact = fetchLiveVideosWithFallback(q, null, "All", userId, 8);
         }
 
         StringBuilder sb = new StringBuilder();
@@ -180,6 +188,72 @@ public class VideoServlet extends HttpServlet {
         }
         sb.append("],\"totalMatches\":").append(exact.size()).append("}");
         sendJson(response, 200, sb.toString());
+    }
+
+    private List<LearningVideo> fetchLiveVideosWithFallback(String q, String topic, String lang, int userId, int ytLimit) {
+        String trimmedQ = q != null ? q.trim() : "";
+        String trimmedTopic = topic != null ? topic.trim() : "";
+        String safeLang = (lang != null && !lang.trim().isEmpty()) ? lang.trim() : "All";
+
+        List<LearningVideo> ytRaw = Collections.emptyList();
+        try {
+            if (!trimmedQ.isEmpty()) {
+                String searchQ = (!trimmedTopic.isEmpty() && !"All".equalsIgnoreCase(trimmedTopic))
+                        ? (trimmedTopic + " " + trimmedQ)
+                        : trimmedQ;
+                ytRaw = youTubeService.searchEducationalVideos(searchQ, trimmedTopic, safeLang, ytLimit);
+            } else if (!trimmedTopic.isEmpty() && !"All".equalsIgnoreCase(trimmedTopic)) {
+                ytRaw = youTubeService.searchEducationalVideos(trimmedTopic, trimmedTopic, safeLang, ytLimit);
+            } else {
+                ytRaw = youTubeService.searchAcrossCoreTopics(safeLang, ytLimit);
+            }
+        } catch (Exception e) {
+            System.err.println("YouTube fetch error: " + e.getMessage());
+        }
+
+        List<LearningVideo> ytResolved = videoDAO.upsertYouTubeVideos(ytRaw, userId);
+        List<LearningVideo> dbMatches = videoDAO.getVideos(trimmedQ, trimmedTopic, safeLang, null, userId);
+
+        List<LearningVideo> teacherVideos = new ArrayList<>();
+        List<LearningVideo> storedYouTube = new ArrayList<>();
+        List<LearningVideo> curatedFallback = new ArrayList<>();
+
+        for (LearningVideo v : dbMatches) {
+            String src = v.getSourceType();
+            if ("TEACHER_RECORDED".equals(src) || "UPLOADED".equals(src)) {
+                teacherVideos.add(v);
+            } else if ("YOUTUBE".equals(src)) {
+                storedYouTube.add(v);
+            } else {
+                curatedFallback.add(v);
+            }
+        }
+
+        List<LearningVideo> combined = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+        Set<Integer> seenIds = new HashSet<>();
+
+        for (LearningVideo v : teacherVideos) {
+            if (seenIds.add(v.getId())) {
+                if (v.getVideoUrl() != null) seenUrls.add(v.getVideoUrl());
+                combined.add(v);
+            }
+        }
+        for (LearningVideo v : ytResolved) {
+            if (seenIds.add(v.getId()) && (v.getVideoUrl() == null || seenUrls.add(v.getVideoUrl()))) {
+                combined.add(v);
+            }
+        }
+        for (LearningVideo v : storedYouTube) {
+            if (seenIds.add(v.getId()) && (v.getVideoUrl() == null || seenUrls.add(v.getVideoUrl()))) {
+                combined.add(v);
+            }
+        }
+
+        if (combined.isEmpty()) {
+            return curatedFallback;
+        }
+        return combined;
     }
 
     // =====================================================

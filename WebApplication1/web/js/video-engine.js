@@ -213,6 +213,52 @@
             .replace(/"/g, '&quot;');
     }
 
+    function extractYouTubeId(url) {
+        if (!url) return null;
+        const m = String(url).trim().match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+        return m ? m[1] : null;
+    }
+
+    function toYouTubeWatchUrl(url) {
+        const id = extractYouTubeId(url);
+        return id ? ('https://www.youtube.com/watch?v=' + id) : null;
+    }
+
+    function toYouTubeEmbedUrl(url) {
+        const id = extractYouTubeId(url);
+        if (!id) return url;
+        const originParam = (window.location && window.location.protocol && window.location.protocol.startsWith('http'))
+            ? ('&origin=' + encodeURIComponent(window.location.origin))
+            : '';
+        return 'https://www.youtube.com/embed/' + id + '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1' + originParam;
+    }
+
+    let ytApiCallbacks = [];
+    let ytApiLoading = false;
+    function ensureYouTubeIframeApi(cb) {
+        if (window.YT && typeof window.YT.Player === 'function') {
+            cb();
+            return;
+        }
+        ytApiCallbacks.push(cb);
+        if (ytApiLoading) return;
+        ytApiLoading = true;
+        const prevReady = window.onYouTubeIframeAPIReady;
+        window.onYouTubeIframeAPIReady = function () {
+            if (typeof prevReady === 'function') {
+                try { prevReady(); } catch (_) {}
+            }
+            const queue = ytApiCallbacks.slice();
+            ytApiCallbacks = [];
+            queue.forEach(fn => { try { fn(); } catch (_) {} });
+        };
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        tag.async = true;
+        tag.onerror = () => { ytApiLoading = false; };
+        document.head.appendChild(tag);
+    }
+
     class CapacityVideoPlayer {
         constructor(options) {
             this.ctx = options.contextPath || '';
@@ -227,6 +273,7 @@
             this.commentsListEl = document.getElementById(options.commentsListId);
             this.commentFormEl = document.getElementById(options.commentFormId);
             this.langSelectEl = document.getElementById(options.playerLangSelectId);
+            this.youtubeLinkEl = options.youtubeLinkId ? document.getElementById(options.youtubeLinkId) : null;
 
             this.currentVideo = null;
             this.playerLang = 'English';
@@ -240,6 +287,7 @@
             this.lastChapterSpoken = -1;
             this.selectedRating = 5;
             this.nativeVideoEl = null;
+            this.ytPlayerInstance = null;
 
             this.bindCommentForm();
             this.bindLikeBtn();
@@ -345,11 +393,24 @@
             if (this.ratingEl) this.ratingEl.textContent = Number(video.avgRating || 4.8).toFixed(1) + ' (' + (video.reviewCount || 0) + ')';
             if (this.metaEl) {
                 const isRec = video.sourceType === 'TEACHER_RECORDED' || video.sourceType === 'UPLOADED';
+                const ytWatchUrl = toYouTubeWatchUrl(video.videoUrl);
                 this.metaEl.innerHTML =
                     `<span class="yt-badge-topic"><i class="fa-solid fa-layer-group"></i> ${escapeHtml(video.topic)}</span>` +
                     `<span class="yt-badge-lang"><i class="fa-solid fa-language"></i> ${escapeHtml(video.language)}</span>` +
                     (isRec ? `<span class="yt-badge-live"><i class="fa-solid fa-video"></i> Teacher Recording</span>` : '') +
+                    (ytWatchUrl ? `<span class="yt-badge-yt"><i class="fa-brands fa-youtube"></i> YouTube</span>` : '') +
                     `<span class="yt-instructor-tag"><i class="fa-solid fa-circle-check"></i> ${escapeHtml(video.instructorName || 'Instructor')}</span>`;
+            }
+
+            if (this.youtubeLinkEl) {
+                const ytWatchUrl = toYouTubeWatchUrl(video.videoUrl);
+                if (ytWatchUrl) {
+                    this.youtubeLinkEl.href = ytWatchUrl;
+                    this.youtubeLinkEl.style.display = 'inline-flex';
+                } else {
+                    this.youtubeLinkEl.href = '#';
+                    this.youtubeLinkEl.style.display = 'none';
+                }
             }
 
             // Increment real view count
@@ -376,15 +437,48 @@
         }
 
         mountYouTubePlayer(url) {
-            let embedUrl = url;
-            if (url.includes('watch?v=')) {
-                embedUrl = url.replace('watch?v=', 'embed/');
-            } else if (url.includes('youtu.be/')) {
-                embedUrl = url.replace('youtu.be/', 'www.youtube.com/embed/');
-            }
-            const sep = embedUrl.includes('?') ? '&' : '?';
+            const embedUrl = toYouTubeEmbedUrl(url);
+            const watchUrl = toYouTubeWatchUrl(url) || url;
+            const thumb = (this.currentVideo && this.currentVideo.thumbnailUrl) ? this.currentVideo.thumbnailUrl : '';
+            const title = (this.currentVideo && this.currentVideo.title) ? this.currentVideo.title : 'YouTube Learning Video';
+            const frameId = 'ccYtFrame_' + Date.now();
+
             this.viewportEl.innerHTML =
-                `<iframe src="${escapeHtml(embedUrl + sep + 'autoplay=1&rel=0')}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="width:100%;height:100%;border:none;"></iframe>`;
+                `<div id="ccYtEmbedWrap" style="position:relative;width:100%;height:100%;background:#050816;">` +
+                `<iframe id="${frameId}" src="${escapeHtml(embedUrl)}" title="${escapeHtml(title)}" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width:100%;height:100%;border:none;display:block;"></iframe>` +
+                `</div>`;
+
+            const showEmbedFallback = () => {
+                const wrap = document.getElementById('ccYtEmbedWrap');
+                if (!wrap) return;
+                wrap.innerHTML = `
+                    <div style="position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;background:#0F172A;color:#FFFFFF;gap:12px;">
+                        ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.22;filter:blur(4px);">` : ''}
+                        <div style="position:relative;z-index:2;max-width:460px;display:flex;flex-direction:column;align-items:center;gap:12px;">
+                            <i class="fa-brands fa-youtube" style="font-size:44px;color:#FF0000;"></i>
+                            <div style="font-size:15px;font-weight:800;line-height:1.35;">${escapeHtml(title)}</div>
+                            <div style="font-size:12.5px;color:#CBD5E1;line-height:1.5;">YouTube restricted embedded playback for this video on external sites. Click below to watch it directly on YouTube.</div>
+                            <a href="${escapeHtml(watchUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;background:#FF0000;color:#FFFFFF;font-weight:800;font-size:13px;padding:10px 20px;border-radius:999px;text-decoration:none;box-shadow:0 8px 20px rgba(255,0,0,0.35);">
+                                <i class="fa-brands fa-youtube" style="font-size:16px;"></i> Watch Directly on YouTube
+                            </a>
+                        </div>
+                    </div>
+                `;
+            };
+
+            const loadedVideoId = this.currentVideo ? this.currentVideo.id : null;
+            ensureYouTubeIframeApi(() => {
+                if (!this.currentVideo || this.currentVideo.id !== loadedVideoId) return;
+                const el = document.getElementById(frameId);
+                if (!el || !window.YT || typeof window.YT.Player !== 'function') return;
+                try {
+                    this.ytPlayerInstance = new window.YT.Player(frameId, {
+                        events: {
+                            onError: () => showEmbedFallback()
+                        }
+                    });
+                } catch (_) {}
+            });
         }
 
         mountNativeFilePlayer(url, video) {
@@ -642,9 +736,16 @@
 
         stop() {
             this.pause();
+            if (this.ytPlayerInstance && typeof this.ytPlayerInstance.destroy === 'function') {
+                try { this.ytPlayerInstance.destroy(); } catch (_) {}
+                this.ytPlayerInstance = null;
+            }
             if (this.nativeVideoEl) {
                 try { this.nativeVideoEl.pause(); } catch (_) {}
                 this.nativeVideoEl = null;
+            }
+            if (this.viewportEl) {
+                this.viewportEl.innerHTML = '';
             }
         }
 
@@ -834,4 +935,9 @@
     }
 
     window.CapacityVideoPlayer = CapacityVideoPlayer;
+    window.CC_YOUTUBE_HELPERS = {
+        extractYouTubeId,
+        toYouTubeWatchUrl,
+        toYouTubeEmbedUrl
+    };
 })(window, document);
